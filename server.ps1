@@ -9,6 +9,7 @@ $mime = @{
   '.css' = 'text/css; charset=utf-8'; '.svg' = 'image/svg+xml'; '.png' = 'image/png'; '.ico' = 'image/x-icon'
 }
 $rooms = @{}   # sala -> @{ id -> @{ Res = HttpListenerResponse; Name = string } }
+$history = @{} # sala -> ArrayList de mensagens (JSON)
 
 function J([string]$s) { ConvertTo-Json $s }
 
@@ -98,7 +99,8 @@ function Invoke-Request($ctx) {
 
     $list = @($r.GetEnumerator() | ForEach-Object { '{"id":' + (J $_.Key) + ',"name":' + (J $_.Value.Name) + '}' }) -join ','
     if (-not (Send-Raw $res "retry: 2000`n`n")) { return }
-    Send-Event $res ('{"type":"welcome","peers":[' + $list + ']}') | Out-Null
+    $hist = if ($history[$room]) { @($history[$room]) -join ',' } else { '' }
+    Send-Event $res ('{"type":"welcome","peers":[' + $list + '],"history":[' + $hist + ']}') | Out-Null
     Send-Broadcast $room ('{"type":"join","id":' + (J $id) + ',"name":' + (J $name) + '}') $null
     $r[$id] = @{ Res = $res; Name = $name }
     Write-Host "[$room] + $name ($id)  -  $($r.Count) na sala"
@@ -120,6 +122,31 @@ function Invoke-Request($ctx) {
     } else {
       Send-Broadcast $room $json $from
     }
+    return
+  }
+
+  if ($path -eq '/chat' -and $req.HttpMethod -eq 'POST') {
+    $from = [string]$q['from']
+    $r = $rooms[$room]
+    if (-not ($validRoom -and $from -and $r -and $r.ContainsKey($from))) { Close-Simple $res 403 ''; return }
+    $reader = New-Object IO.StreamReader($req.InputStream, $utf8)
+    $body = $reader.ReadToEnd(); $reader.Close()
+    try { $o = $body | ConvertFrom-Json } catch { Close-Simple $res 400 ''; return }
+    $text = ([string]$o.text).Trim()
+    if (-not $text) { Close-Simple $res 400 ''; return }
+    if ($text.Length -gt 2000) { $text = $text.Substring(0, 2000) }
+    $name = ([string]$o.name).Trim()
+    if (-not $name) { $name = $r[$from].Name }
+    if ($name.Length -gt 40) { $name = $name.Substring(0, 40) }
+    $color = if ([string]$o.color -match '^#[0-9a-fA-F]{6}$') { [string]$o.color } else { '#5b6478' }
+    $ts = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $mid = [guid]::NewGuid().ToString('N').Substring(0, 12)
+    $json = '{"type":"chat","id":' + (J $mid) + ',"from":' + (J $from) + ',"name":' + (J $name) + ',"color":' + (J $color) + ',"text":' + (J $text) + ',"ts":' + $ts + '}'
+    if (-not $history[$room]) { $history[$room] = New-Object System.Collections.ArrayList }
+    [void]$history[$room].Add($json)
+    if ($history[$room].Count -gt 100) { $history[$room].RemoveAt(0) }
+    Close-Simple $res 204 ''
+    Send-Broadcast $room $json $null
     return
   }
 

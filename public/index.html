@@ -2,66 +2,114 @@
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0d12">
   <title>Chamadas</title>
+  <meta name="description" content="Crie um servidor, convide seus amigos por link e converse por voz, webcam, tela e chat.">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='%239b7bff'/><stop offset='1' stop-color='%234f8cff'/></linearGradient></defs><rect width='64' height='64' rx='18' fill='url(%23g)'/><path d='M20 26a12 12 0 0 1 24 0v6a12 12 0 0 1-24 0z' fill='none' stroke='white' stroke-width='5'/><path d='M32 44v8' stroke='white' stroke-width='5' stroke-linecap='round'/></svg>">
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
-  <!-- Saguão -->
-  <main id="lobby" class="lobby">
-    <section class="preview-card">
-      <div class="tile self" id="previewTile">
-        <video id="previewVideo" autoplay playsinline muted></video>
-        <div class="avatar"><span id="previewInitials">?</span></div>
-        <div class="preview-controls">
-          <button class="round" id="lobbyMic" title="Microfone"></button>
-          <button class="round" id="lobbyCam" title="Câmera"></button>
+<body data-mode="home">
+  <div class="app">
+    <!-- Barra de servidores -->
+    <nav class="rail" aria-label="Servidores">
+      <button class="srv home" id="homeBtn" title="Início">
+        <svg viewBox="0 0 24 24"><path d="M7 10a5 5 0 0 1 10 0v2a5 5 0 0 1-10 0z"/><path d="M12 17v4M8 21h8"/></svg>
+      </button>
+      <div class="rail-sep"></div>
+      <div class="rail-servers" id="railServers"></div>
+      <button class="srv add" id="addServerBtn" title="Criar servidor">
+        <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </nav>
+
+    <!-- Canais do servidor -->
+    <aside class="sidebar" aria-label="Canais">
+      <div class="srv-head-wrap">
+        <button class="srv-head" id="srvHead">
+          <span class="srv-icon sm" id="srvHeadIcon"></span>
+          <span class="srv-head-name" id="srvHeadName"></span>
+          <svg viewBox="0 0 24 24" class="chev"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="menu" id="srvMenu" hidden>
+          <button data-act="invite"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg>Convidar amigos</button>
+          <button data-act="leave" class="danger"><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>Sair do servidor</button>
         </div>
       </div>
-      <p class="media-note" id="mediaNote"></p>
-    </section>
-    <section class="join-card">
-      <h1>Entrar na chamada</h1>
-      <p class="sub">Voz, webcam e compartilhamento de tela direto no navegador.</p>
-      <form id="joinForm">
-        <label>Seu nome
-          <input id="nameInput" maxlength="40" placeholder="Como quer ser chamado" autocomplete="nickname" required>
-        </label>
-        <label>Sala
-          <input id="roomInput" maxlength="64" pattern="[\w\-]+" title="Letras, números, - e _" required>
-        </label>
-        <button type="submit" class="primary">Entrar</button>
-      </form>
-      <p class="hint">Quem abrir o link da mesma sala entra na mesma chamada.</p>
-    </section>
-  </main>
 
-  <!-- Chamada -->
-  <div id="call" class="call" hidden>
-    <header class="topbar">
-      <div class="room"><span class="dot"></span><strong id="roomLabel"></strong><span id="countLabel" class="muted"></span></div>
-      <div id="statusLabel" class="status"></div>
-    </header>
-    <section id="stage" class="stage">
-      <div id="spotlight" class="spotlight"></div>
-      <div id="grid" class="grid"></div>
-    </section>
-    <footer class="controls">
-      <button class="ctl" id="micBtn" title="Microfone (M)"></button>
-      <button class="ctl" id="camBtn" title="Câmera (V)"></button>
-      <button class="ctl" id="screenBtn" title="Compartilhar tela"></button>
-      <button class="ctl" id="linkBtn" title="Copiar link da sala"></button>
-      <button class="ctl danger" id="leaveBtn" title="Sair da chamada"></button>
-    </footer>
+      <div class="channels">
+        <button class="invite-cta" id="sideInvite">
+          <span class="invite-cta-ico"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg></span>
+          <span><b>Convidar amigos</b><small>Mande o link por mensagem</small></span>
+        </button>
+        <div class="conn-warn" id="connWarn" hidden>Reconectando…</div>
+
+        <div class="cat">Texto</div>
+        <button class="chan" id="chatChan">
+          <svg viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></svg>
+          <span>chat</span><span class="badge" id="unreadBadge" hidden></span>
+        </button>
+
+        <div class="cat">Canais de voz</div>
+        <div id="voiceChans"></div>
+
+        <div class="cat">Online — <span id="onlineCount">0</span></div>
+        <div id="onlineList"></div>
+      </div>
+
+      <div class="voice-panel" id="voicePanel" hidden>
+        <button class="vp-info" id="vpInfo">
+          <span class="vp-status"><span class="pulse"></span>Voz conectada</span>
+          <span class="vp-chan" id="vpChan"></span>
+        </button>
+        <button class="icon-btn" id="vpScreen" title="Compartilhar tela"></button>
+        <button class="icon-btn danger" id="vpLeave" title="Desconectar"></button>
+      </div>
+
+      <div class="user-panel">
+        <div class="up-me" id="upMe"></div>
+        <button class="icon-btn" id="upMic" title="Microfone (M)"></button>
+        <button class="icon-btn" id="upSettings" title="Editar perfil"></button>
+      </div>
+    </aside>
+
+    <!-- Conteúdo -->
+    <main class="main">
+      <header class="main-head">
+        <button class="icon-btn back" id="backBtn" title="Voltar"><svg viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
+        <div class="main-title" id="mainTitle"></div>
+        <div class="spacer"></div>
+        <button class="btn ghost sm" id="headInvite"><svg viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/></svg><span>Convidar</span></button>
+      </header>
+
+      <section class="home-view" id="homeView"></section>
+
+      <section class="chat-view" id="chatView" hidden>
+        <div class="messages" id="messages"></div>
+        <form class="composer" id="chatForm" autocomplete="off">
+          <input id="chatInput" maxlength="2000" placeholder="Conversar em #chat">
+          <button class="send" title="Enviar"><svg viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg></button>
+        </form>
+      </section>
+
+      <section class="stage-view" id="stageView" hidden>
+        <div class="stage">
+          <div class="spotlight" id="spotlight"></div>
+          <div class="grid" id="grid"></div>
+        </div>
+        <footer class="controls">
+          <button class="ctl" id="micBtn" title="Microfone (M)"></button>
+          <button class="ctl" id="camBtn" title="Câmera (V)"></button>
+          <button class="ctl" id="screenBtn" title="Compartilhar tela"></button>
+          <button class="ctl" id="stageChatBtn" title="Abrir chat"></button>
+          <button class="ctl danger" id="leaveBtn" title="Desconectar"></button>
+        </footer>
+      </section>
+    </main>
   </div>
 
-  <!-- Saiu -->
-  <main id="left" class="left" hidden>
-    <h1>Você saiu da chamada</h1>
-    <button class="primary" onclick="location.reload()">Entrar novamente</button>
-  </main>
-
-  <div id="toasts" class="toasts"></div>
+  <div class="modal" id="modal" hidden><div class="modal-card" id="modalCard" role="dialog" aria-modal="true"></div></div>
+  <div class="toasts" id="toasts"></div>
   <script src="app.js"></script>
 </body>
 </html>
