@@ -1,13 +1,16 @@
 {
   "name": "chamadas",
-  "version": "1.0.0",
-  "description": "Chamadas de voz com webcam e compartilhamento de tela (WebRTC)",
+  "version": "2.0.0",
+  "description": "Chamadas de voz com webcam, compartilhamento de tela, contas e amigos",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
+  },
+  "dependencies": {
+    "pg": "^8.13.0"
   },
   "license": "MIT"
 }
