@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Chamadas</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Saguão -->
+  <main id="lobby" class="lobby">
+    <section class="preview-card">
+      <div class="tile self" id="previewTile">
+        <video id="previewVideo" autoplay playsinline muted></video>
+        <div class="avatar"><span id="previewInitials">?</span></div>
+        <div class="preview-controls">
+          <button class="round" id="lobbyMic" title="Microfone"></button>
+          <button class="round" id="lobbyCam" title="Câmera"></button>
+        </div>
+      </div>
+      <p class="media-note" id="mediaNote"></p>
+    </section>
+    <section class="join-card">
+      <h1>Entrar na chamada</h1>
+      <p class="sub">Voz, webcam e compartilhamento de tela direto no navegador.</p>
+      <form id="joinForm">
+        <label>Seu nome
+          <input id="nameInput" maxlength="40" placeholder="Como quer ser chamado" autocomplete="nickname" required>
+        </label>
+        <label>Sala
+          <input id="roomInput" maxlength="64" pattern="[\w\-]+" title="Letras, números, - e _" required>
+        </label>
+        <button type="submit" class="primary">Entrar</button>
+      </form>
+      <p class="hint">Quem abrir o link da mesma sala entra na mesma chamada.</p>
+    </section>
+  </main>
+
+  <!-- Chamada -->
+  <div id="call" class="call" hidden>
+    <header class="topbar">
+      <div class="room"><span class="dot"></span><strong id="roomLabel"></strong><span id="countLabel" class="muted"></span></div>
+      <div id="statusLabel" class="status"></div>
+    </header>
+    <section id="stage" class="stage">
+      <div id="spotlight" class="spotlight"></div>
+      <div id="grid" class="grid"></div>
+    </section>
+    <footer class="controls">
+      <button class="ctl" id="micBtn" title="Microfone (M)"></button>
+      <button class="ctl" id="camBtn" title="Câmera (V)"></button>
+      <button class="ctl" id="screenBtn" title="Compartilhar tela"></button>
+      <button class="ctl" id="linkBtn" title="Copiar link da sala"></button>
+      <button class="ctl danger" id="leaveBtn" title="Sair da chamada"></button>
+    </footer>
+  </div>
+
+  <!-- Saiu -->
+  <main id="left" class="left" hidden>
+    <h1>Você saiu da chamada</h1>
+    <button class="primary" onclick="location.reload()">Entrar novamente</button>
+  </main>
+
+  <div id="toasts" class="toasts"></div>
+  <script src="app.js"></script>
+</body>
+</html>
