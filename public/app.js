@@ -20,6 +20,8 @@ const ICONS = {
   screen: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/><path d="m9 10 3-3 3 3M12 7v6"/>',
   phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2Z"/>',
   volume: '<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/>',
+  volumeOff: '<path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6M16 9l6 6"/>',
+  back: '<path d="m15 18-6-6 6-6"/>',
   hash: '<path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/>',
   chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
   settings: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
@@ -87,6 +89,24 @@ let friendsTab = 'online';
 let friendsMsg = null;
 let voice = null;                 // { sid, ch } canal de voz em que estou
 const chats = new Map();          // sid -> { msgs, loaded, unread }
+let homeView = 'friends';         // 'friends' | 'dm'
+let dmWith = null;                // id do amigo da conversa aberta
+const dms = new Map();            // userId -> { msgs, loaded, loading }
+const dmIndex = new Map();        // userId -> { last, unread }
+const dmOf = (uid) => { if (!dms.has(uid)) dms.set(uid, { msgs: [], loaded: false }); return dms.get(uid); };
+const isFriend = (uid) => data.friends.some((f) => f.id === uid);
+const dmUnreadTotal = () => [...dmIndex.values()].reduce((n, d) => n + d.unread, 0);
+
+/* volume / silenciar (guardado neste aparelho) */
+let audioPrefs = {};
+try { audioPrefs = JSON.parse(localStorage.getItem('ch:audio') || '{}') || {}; } catch {}
+const prefOf = (uid) => audioPrefs[uid] || {};
+function setPref(uid, patch) {
+  audioPrefs[uid] = { ...prefOf(uid), ...patch };
+  try { localStorage.setItem('ch:audio', JSON.stringify(audioPrefs)); } catch {}
+  for (const t of $$('.tile')) applyAudio(t);
+  renderMembers();
+}
 
 const localStream = new MediaStream();
 let micTrack = null, camTrack = null, screenStream = null;
@@ -191,7 +211,9 @@ async function loadMe() {
   data = j;
   users.clear();
   users.set(me.id, me);
-  for (const u of [...j.friends, ...j.incoming, ...j.outgoing, ...j.servers.flatMap((s) => s.members)]) users.set(u.id, u);
+  for (const u of [...j.friends, ...j.incoming, ...j.outgoing, ...j.servers.flatMap((s) => s.members), ...(j.dms || []).map((d) => d.user).filter(Boolean)]) users.set(u.id, u);
+  dmIndex.clear();
+  for (const d of j.dms || []) dmIndex.set(d.userId, { last: d.last, unread: dmVisible(d.userId) ? 0 : d.unread });
   syncOnline(j.online);
 }
 
@@ -214,7 +236,7 @@ async function refreshMe() {
 function rerender() {
   renderRail();
   renderMe();
-  if (mode === 'home') renderFriends();
+  if (mode === 'home') { renderHomeSide(); if (homeView === 'friends') renderFriends(); else { renderDMHeader(); $('#chatForm').classList.toggle('disabled', !isFriend(dmWith)); } }
   else if (server(curId)) { renderSidebar(); setTitle(); }
 }
 
@@ -254,6 +276,8 @@ function handleEvent(m) {
     if (c) for (const d of [].concat(m.data)) onSignal(c, m.scope, d);
   } else if (m.type === 'chat') {
     onChat(m.serverId, m.msg);
+  } else if (m.type === 'dm') {
+    onDM(m.with, m.msg);
   }
 }
 
@@ -529,9 +553,9 @@ function renderRail() {
   }).join('');
   $$('#railServers .srv').forEach((b) => (b.onclick = () => openServer(b.dataset.id, true)));
   $('#homeBtn').classList.toggle('active', mode === 'home');
-  const n = data.incoming.length;
+  const n = data.incoming.length + dmUnreadTotal();
   $('#homeBadge').hidden = !n;
-  $('#homeBadge').textContent = n;
+  $('#homeBadge').textContent = n > 99 ? '99+' : n;
 }
 
 function renderMe() {
@@ -540,16 +564,142 @@ function renderMe() {
   $('#upMe').innerHTML = `${avatarHTML(me.name, me.color, 'md')}<div><b>${esc(me.name)}</b><small>@${esc(me.username)}</small></div>`;
 }
 
-function showHome() {
+function enterHome() {
   mode = 'home';
   curId = null;
   document.body.dataset.mode = 'home';
+  $('#stageView').hidden = true;
+}
+function showHome() {
+  enterHome();
   document.body.classList.remove('show-main');
+  showFriends(false);
+}
+function showFriends(showMain = true) {
+  if (mode !== 'home') enterHome();
+  homeView = 'friends';
+  dmWith = null;
+  document.body.dataset.home = 'friends';
   $('#friendsView').hidden = false;
   $('#chatView').hidden = true;
-  $('#stageView').hidden = true;
+  $('#chatForm').classList.remove('disabled');
   renderRail();
+  renderHomeSide();
   renderFriends();
+  if (showMain) document.body.classList.add('show-main');
+}
+
+/* ================= Mensagens diretas ================= */
+const dmVisible = (uid) => mode === 'home' && homeView === 'dm' && dmWith === uid && !document.hidden && (!isMobile() || document.body.classList.contains('show-main'));
+
+function renderHomeSide() {
+  if (mode !== 'home') return;
+  const pend = data.incoming.length;
+  $('#friendsBadge').hidden = !pend;
+  $('#friendsBadge').textContent = pend;
+  $('#friendsChan').classList.toggle('active', homeView === 'friends');
+  const ids = [...dmIndex.entries()].sort((a, b) => b[1].last - a[1].last).map(([id]) => id);
+  if (dmWith && !ids.includes(dmWith)) ids.unshift(dmWith);
+  const list = ids.map((id) => users.get(id)).filter(Boolean);
+  $('#dmList').innerHTML = list.length
+    ? list.map((u) => {
+      const unread = dmIndex.get(u.id)?.unread || 0;
+      return `<button class="dm-item ${dmWith === u.id ? 'active' : ''} ${unread ? 'unread' : ''}" data-open="${u.id}">${statusAv(u)}<div class="who"><b>${esc(u.name)}</b><small>@${esc(u.username)}</small></div>${unread ? `<span class="badge">${unread > 99 ? '99+' : unread}</span>` : ''}</button>`;
+    }).join('')
+    : `<div class="dm-empty">Nenhuma conversa ainda. Clique no balão ${svg('chat')} ao lado de um amigo para mandar mensagem.</div>`;
+  $$('#dmList [data-open]').forEach((b) => (b.onclick = () => openDM(b.dataset.open)));
+}
+
+function renderDMHeader() {
+  const u = users.get(dmWith);
+  if (!u) return;
+  $('#mainTitle').innerHTML = `${statusAv(u)}<span>${esc(u.name)}</span><small>@${esc(u.username)}</small>`;
+}
+
+function openDM(uid) {
+  const u = users.get(uid);
+  if (!u || uid === me.id) return;
+  enterHome();
+  homeView = 'dm';
+  dmWith = uid;
+  document.body.dataset.home = 'dm';
+  $('#friendsView').hidden = true;
+  $('#chatView').hidden = false;
+  document.body.classList.add('show-main');
+  renderRail();
+  renderDMHeader();
+  renderDM();
+  renderHomeSide();
+  loadDM(uid);
+  markDMRead(uid);
+  if (!isMobile()) $('#chatInput').focus({ preventScroll: true });
+}
+
+function renderDM() {
+  const u = users.get(dmWith);
+  if (!u) return;
+  const friend = isFriend(u.id);
+  $('#chatInput').placeholder = friend ? `Mensagem para @${u.username}` : 'Vocês não são mais amigos';
+  $('#chatForm').classList.toggle('disabled', !friend);
+  $('#messages').innerHTML = `
+    <div class="chat-empty">
+      ${avatarHTML(u.name, u.color, 'xl')}
+      <h2 style="margin-top:14px">${esc(u.name)}</h2>
+      <p>Este é o começo da sua conversa pessoal com <b>@${esc(u.username)}</b>. Só vocês dois veem estas mensagens.</p>
+    </div>`;
+  for (const m of dmOf(u.id).msgs) appendChat(m);
+  scrollChat(true);
+}
+
+async function loadDM(uid) {
+  const d = dmOf(uid);
+  if (d.loaded || d.loading) return;
+  d.loading = true;
+  try {
+    const { messages } = await api(`/api/dm/${uid}/messages`);
+    const ids = new Set(messages.map((m) => m.id));
+    d.msgs = [...messages, ...d.msgs.filter((m) => !ids.has(m.id))];
+    d.loaded = true;
+  } catch {}
+  d.loading = false;
+  if (mode === 'home' && homeView === 'dm' && dmWith === uid) renderDM();
+}
+
+function markDMRead(uid) {
+  const i = dmIndex.get(uid);
+  if (i) i.unread = 0;
+  renderRail();
+  renderHomeSide();
+  api(`/api/dm/${uid}/read`, {}).catch(() => {});
+}
+
+function onDM(withId, msg) {
+  if (msg.user) users.set(msg.user.id, users.get(msg.user.id) || msg.user);
+  const d = dmOf(withId);
+  if (d.msgs.some((x) => x.id === msg.id)) return;
+  d.msgs.push(msg);
+  if (d.msgs.length > 300) d.msgs.shift();
+  const mine = msg.userId === me.id;
+  const idx = dmIndex.get(withId) || { last: 0, unread: 0 };
+  idx.last = msg.ts;
+  dmIndex.set(withId, idx);
+  const open = mode === 'home' && homeView === 'dm' && dmWith === withId;
+  if (open) {
+    const l = $('#messages');
+    const near = l.scrollHeight - l.scrollTop - l.clientHeight < 120;
+    appendChat(msg);
+    if (mine || near) scrollChat(true);
+  }
+  if (!mine) {
+    if (dmVisible(withId)) markDMRead(withId);
+    else {
+      idx.unread++;
+      beep('msg');
+      if (!open) toast(`💬 ${userName(withId)}: ${msg.text.length > 60 ? msg.text.slice(0, 60) + '…' : msg.text}`);
+    }
+  }
+  renderRail();
+  renderHomeSide();
 }
 
 function renderFriends() {
@@ -590,11 +740,12 @@ function renderFriends() {
       <div class="me-card" style="margin:0 0 24px">${svg('plus')}<div><b>Crie seu primeiro servidor</b><small>Um espaço com chat e canais de voz para a galera.</small></div><div class="spacer"></div><button class="btn primary sm" id="frCreate">Criar servidor</button></div>`;
     body = servers + (sorted.length
       ? `<h3>${friendsTab === 'online' ? 'Online' : 'Todos os amigos'} — ${sorted.length}</h3>${sorted.map((f) => row(f,
-        `<button class="icon-btn" data-toserver="${f.id}" title="Adicionar a um servidor">${svg('userPlus')}</button><button class="icon-btn no" data-remove="${f.id}" title="Desfazer amizade">${svg('userX')}</button>`)).join('')}`
+        `<button class="icon-btn" data-dm="${f.id}" title="Mandar mensagem">${svg('chat')}</button><button class="icon-btn" data-toserver="${f.id}" title="Adicionar a um servidor">${svg('userPlus')}</button><button class="icon-btn no" data-remove="${f.id}" title="Desfazer amizade">${svg('userX')}</button>`)).join('')}`
       : `<div class="empty"><div class="big">${friendsTab === 'online' && data.friends.length ? '😴' : '👋'}</div>${friendsTab === 'online' && data.friends.length ? 'Nenhum amigo online agora.' : 'Você ainda não adicionou ninguém.'}<br><button class="btn primary" id="frGoAdd">${svg('userPlus')}Adicionar amigo</button></div>`);
   }
   v.innerHTML = `
     <div class="fr-head">
+      <button class="icon-btn back" id="frBack" title="Voltar">${svg('back')}</button>
       <div class="title">${svg('users')}<span>Amigos</span></div>
       ${tab('online', 'Online')}${tab('all', 'Todos')}${tab('pending', `Pendentes${pending ? ` <span class="badge">${pending}</span>` : ''}`)}
       <button class="fr-tab add ${friendsTab === 'add' ? 'active' : ''}" data-tab="add">Adicionar amigo</button>
@@ -627,6 +778,8 @@ function renderFriends() {
     return api('/api/friends/remove', { userId: b.dataset.remove });
   });
   $$('[data-toserver]', v).forEach((b) => (b.onclick = () => addToServerModal(users.get(b.dataset.toserver))));
+  $$('[data-dm]', v).forEach((b) => (b.onclick = () => openDM(b.dataset.dm)));
+  $('#frBack').onclick = () => document.body.classList.remove('show-main');
 }
 
 function openServer(sid, fromNav = false) {
@@ -635,6 +788,7 @@ function openServer(sid, fromNav = false) {
   curId = sid;
   document.body.dataset.mode = 'server';
   localStorage.setItem('ch:last', sid);
+  $('#chatForm').classList.remove('disabled');
   $('#friendsView').hidden = true;
   $('#srvMenu').hidden = true;
   renderRail();
@@ -672,7 +826,7 @@ function countInChannel() {
 function setTitle() {
   const s = server(curId);
   if (mode !== 'server' || !s) return;
-  $('#mainTitle').innerHTML = view === 'chat'
+  $('#mainTitle').innerHTML = view === 'chat' || !voice
     ? `${svg('hash')}<span>chat</span>`
     : `${svg('volume')}<span>${esc(s.channels[voice.ch])}</span><small>· ${countInChannel()} na chamada</small>`;
 }
@@ -698,7 +852,7 @@ function renderSidebar() {
 }
 
 function memberHTML(key, user, st) {
-  return `<div class="member" data-member="${esc(key)}">${avatarHTML(user.name, user.color)}<span class="mname">${esc(user.name)}${user.id === me.id ? ' <small>(você)</small>' : ''}</span>${st.screenId ? '<span class="live">AO VIVO</span>' : ''}${st.cam ? svg('cam', 'ico-on') : ''}${st.mic === false ? svg('micOff', 'ico-off') : ''}</div>`;
+  return `<div class="member" data-member="${esc(key)}">${avatarHTML(user.name, user.color)}<span class="mname">${esc(user.name)}${user.id === me.id ? ' <small>(você)</small>' : ''}</span>${st.screenId ? '<span class="live">AO VIVO</span>' : ''}${st.cam ? svg('cam', 'ico-on') : ''}${st.mic === false ? svg('micOff', 'ico-off') : ''}${user.id !== me.id && prefOf(user.id).m ? svg('volumeOff', 'ico-muted') : ''}</div>`;
 }
 
 function renderMembers() {
@@ -717,7 +871,8 @@ function renderMembers() {
   const sorted = [...s.members].sort((a, b) => (isOnline(b.id) - isOnline(a.id)) || a.name.localeCompare(b.name));
   $('#memberCount').textContent = s.members.length;
   $('#memberList').innerHTML = sorted.map((u) => `
-    <div class="member ${isOnline(u.id) ? '' : 'offline'}" title="@${esc(u.username)}">${statusAv(u)}<span class="mname">${esc(u.name)}${u.id === me.id ? ' <small>(você)</small>' : ''}</span>${u.id === s.owner ? '<span class="crown" title="Dono do servidor">👑</span>' : ''}${owner && u.id !== me.id ? `<button class="kick" data-kick="${u.id}" title="Remover do servidor">${svg('userX')}</button>` : ''}</div>`).join('');
+    <div class="member ${isOnline(u.id) ? '' : 'offline'}" title="@${esc(u.username)}${u.id !== me.id && data.friends.some((f) => f.id === u.id) ? ' · clique para mandar mensagem' : ''}"${u.id !== me.id && data.friends.some((f) => f.id === u.id) ? ` data-uid="${u.id}" style="cursor:pointer"` : ''}>${statusAv(u)}<span class="mname">${esc(u.name)}${u.id === me.id ? ' <small>(você)</small>' : ''}</span>${u.id === s.owner ? '<span class="crown" title="Dono do servidor">👑</span>' : ''}${owner && u.id !== me.id ? `<button class="kick" data-kick="${u.id}" title="Remover do servidor">${svg('userX')}</button>` : ''}</div>`).join('');
+  $$('#memberList .member[data-uid]').forEach((el) => (el.onclick = (e) => { if (!e.target.closest('.kick')) openDM(el.dataset.uid); }));
   $$('[data-kick]').forEach((b) => (b.onclick = async () => {
     if (!confirm(`Remover ${userName(b.dataset.kick)} do servidor?`)) return;
     try { await api(`/api/servers/${s.id}/kick`, { userId: b.dataset.kick }); refreshMe(); } catch (e) { toast(e.message); }
@@ -824,17 +979,19 @@ $('#chatForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const inp = $('#chatInput');
   const text = inp.value.trim();
-  if (!text || !curId) return;
+  const target = mode === 'home' && homeView === 'dm' && dmWith ? `/api/dm/${dmWith}/messages` : curId ? `/api/servers/${curId}/messages` : null;
+  if (!text || !target) return;
   inp.value = '';
-  try { await api(`/api/servers/${curId}/messages`, { text }); }
+  try { await api(target, { text }); }
   catch (err) { toast(err.message); inp.value = inp.value || text; }
 });
 
 /* ================= Tiles da chamada ================= */
-function makeTile({ name, color, self = false, screen = false, pid = '' }) {
+function makeTile({ name, color, self = false, screen = false, pid = '', uid = '' }) {
   const el = document.createElement('div');
   el.className = 'tile' + (self ? ' self' : '') + (screen ? ' screen' : ' cam');
   el.dataset.pid = pid;
+  if (uid && !self) el.dataset.uid = uid;
   el.innerHTML = `<video autoplay playsinline></video>
     <div class="avatar"><span class="av"></span></div>
     <div class="label">${svg('micOff', 'mic-off')}<span class="name"></span><span class="conn"></span></div>`;
@@ -842,9 +999,38 @@ function makeTile({ name, color, self = false, screen = false, pid = '' }) {
   el.video.muted = self;
   el.ondblclick = () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.());
   setTileName(el, name, color);
+  if (uid && !self) {
+    const ctl = document.createElement('div');
+    ctl.className = 'audio-ctl';
+    ctl.innerHTML = screen ? '<button class="mute"></button>' : '<button class="mute"></button><input type="range" min="0" max="100" step="5">';
+    ctl.ondblclick = (e) => e.stopPropagation();
+    $('.mute', ctl).onclick = () => (screen ? setPref(uid, { sm: !prefOf(uid).sm }) : setPref(uid, { m: !prefOf(uid).m }));
+    const range = $('input', ctl);
+    if (range) range.oninput = () => setPref(uid, { v: +range.value / 100, m: +range.value === 0 });
+    el.append(ctl);
+    applyAudio(el);
+  }
   (screen ? $('#spotlight') : $('#grid')).append(el);
   layout();
   return el;
+}
+function applyAudio(tile) {
+  const uid = tile.dataset.uid;
+  if (!uid) return;
+  const p = prefOf(uid);
+  const screen = tile.classList.contains('screen');
+  const muted = screen ? !!p.sm : !!p.m;
+  tile.video.muted = muted;
+  if (!screen) tile.video.volume = Math.min(1, Math.max(0, p.v ?? 1));
+  tile.classList.toggle('muted-by-me', muted);
+  const b = $('.audio-ctl .mute', tile);
+  if (b) {
+    b.innerHTML = svg(muted ? 'volumeOff' : 'volume');
+    b.classList.toggle('off', muted);
+    b.title = screen ? (muted ? 'Ativar som da tela' : 'Silenciar som da tela') : (muted ? `Ativar som de ${userName(uid)}` : `Silenciar ${userName(uid)}`);
+  }
+  const r = $('.audio-ctl input', tile);
+  if (r && document.activeElement !== r) r.value = muted ? 0 : Math.round((p.v ?? 1) * 100);
 }
 function setTileName(tile, name, color) {
   $('.name', tile).textContent = name;
@@ -1093,7 +1279,7 @@ function createRtc(c) {
   const r = {
     pc, scope: voice.sid, polite: myConnId < c.connId, makingOffer: false, ignoreOffer: false, chain: Promise.resolve(),
     streams: new Map(), screenSenders: [], screenTile: null,
-    tile: makeTile({ name: u.name, color: u.color, pid: c.connId }),
+    tile: makeTile({ name: u.name, color: u.color, pid: c.connId, uid: c.userId }),
   };
   r.tile.classList.add('cam-off');
   c.rtc = r;
@@ -1133,6 +1319,7 @@ function renderRtc(c) {
   setTileName(r.tile, u.name, u.color);
   const cam = (st.camId && r.streams.get(st.camId)) || [...r.streams.values()].find((s) => s.id !== st.screenId);
   setTileStream(r.tile, cam);
+  applyAudio(r.tile);
   const hasVideo = cam?.getVideoTracks().some((t) => t.readyState === 'live');
   r.tile.classList.toggle('cam-off', !(st.cam && hasVideo));
   r.tile.classList.toggle('mic-off', st.mic === false);
@@ -1140,7 +1327,7 @@ function renderRtc(c) {
   $('.conn', r.tile).textContent = cs === 'connected' ? '' : cs === 'failed' ? '· falhou' : '· conectando…';
   const scr = st.screenId && r.streams.get(st.screenId);
   if (scr && scr.getVideoTracks().length) {
-    if (!r.screenTile) r.screenTile = makeTile({ name: `Tela de ${u.name}`, color: u.color, screen: true, pid: c.connId + 's' });
+    if (!r.screenTile) r.screenTile = makeTile({ name: `Tela de ${u.name}`, color: u.color, screen: true, pid: c.connId + 's', uid: c.userId });
     setTileStream(r.screenTile, scr);
   } else if (r.screenTile) {
     removeTile(r.screenTile);
@@ -1204,11 +1391,12 @@ function leaveVoice(quiet = false) {
   if (mode === 'server' && server(curId)) {
     renderSidebar();
     if (view === 'voice') setView('chat', !isMobile() || document.body.classList.contains('show-main'));
-  } else if (mode === 'home') renderFriends();
+  } else if (mode === 'home' && homeView === 'friends') renderFriends();
 }
 
 /* ================= Eventos da interface ================= */
 $('#homeBtn').onclick = showHome;
+$('#friendsChan').onclick = () => showFriends();
 $('#addServerBtn').onclick = createServerModal;
 $('#railMe').onclick = settingsModal;
 $('#upMe').onclick = settingsModal;
@@ -1267,6 +1455,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'v' || e.key === 'V') setCam(!camTrack);
 });
 document.addEventListener('visibilitychange', () => {
+  if (dmWith && dmVisible(dmWith) && dmIndex.get(dmWith)?.unread) markDMRead(dmWith);
   if (!document.hidden && mode === 'server' && view === 'chat' && curId) { chatOf(curId).unread = 0; updateUnread(); renderRail(); }
 });
 

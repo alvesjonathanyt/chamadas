@@ -495,3 +495,47 @@ body[data-mode="home"] .app { grid-template-columns: 76px minmax(0, 1fr); }
   .fr-head .title { margin-right: 2px; }
   .fr-tab { padding: 6px 9px; font-size: 13px; }
 }
+
+/* ---------- v3: mensagens diretas e volume ---------- */
+body[data-mode="home"] .app { grid-template-columns: 76px 270px minmax(0, 1fr); }
+body[data-mode="home"] .sidebar { display: flex; }
+body[data-mode="home"] .srv-head-wrap, body[data-mode="home"] .channels { display: none; }
+body[data-mode="home"] .main { border-radius: 0; }
+body[data-mode="home"] .main-head { display: flex; }
+body[data-mode="home"][data-home="friends"] .main-head, body[data-mode="home"] #headInvite { display: none; }
+.home-side { display: none; flex: 1; flex-direction: column; overflow-y: auto; padding: 0 10px 12px; min-height: 0; }
+body[data-mode="home"] .home-side { display: flex; }
+.home-search { height: 62px; flex: none; display: flex; align-items: center; padding: 0 8px; font-weight: 800; font-size: 16px; border-bottom: 1px solid var(--line); margin: 0 -10px 10px; padding-left: 18px; }
+.dm-item { width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 10px; color: var(--muted); text-align: left; transition: background .12s, color .12s; }
+.dm-item:hover { background: rgba(255,255,255,.04); color: var(--text); }
+.dm-item.active { background: rgba(255,255,255,.07); color: var(--text); }
+.dm-item .who { flex: 1; min-width: 0; }
+.dm-item b { display: block; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dm-item small { display: block; font-size: 12px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dm-item.unread b { color: var(--text); }
+.dm-empty { color: var(--faint); font-size: 13px; padding: 6px 8px; line-height: 1.45; }
+.main-title .status-av { margin-right: 2px; }
+.main-title small { color: var(--muted); font-weight: 500; }
+.composer.disabled { opacity: .55; pointer-events: none; }
+
+/* controles de áudio nos quadros da chamada */
+.tile .audio-ctl { position: absolute; top: 10px; right: 10px; z-index: 3; display: flex; align-items: center; gap: 6px; padding: 5px; border-radius: 12px; background: rgba(10,12,18,.72); backdrop-filter: blur(6px); opacity: 0; transition: opacity .15s; }
+.tile:hover .audio-ctl, .tile.muted-by-me .audio-ctl, .tile .audio-ctl:focus-within { opacity: 1; }
+.audio-ctl button { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; color: #fff; }
+.audio-ctl button:hover { background: rgba(255,255,255,.12); }
+.audio-ctl button.off { color: var(--danger); }
+.audio-ctl svg { width: 18px; height: 18px; }
+.audio-ctl input[type=range] { width: 90px; accent-color: var(--accent); padding: 0; border: 0; background: none; box-shadow: none; height: 20px; }
+.tile.muted-by-me .label .name::after { content: " · silenciado"; color: var(--danger); }
+.member .ico-muted { color: var(--danger); }
+@media (hover: none) { .tile .audio-ctl { opacity: 1; } }
+
+@media (max-width: 760px) {
+  body[data-mode="home"] .app { grid-template-columns: 68px minmax(0, 1fr); }
+  body[data-mode="home"] .main { display: none; }
+  body[data-mode="home"].show-main .app { grid-template-columns: minmax(0, 1fr); }
+  body[data-mode="home"].show-main .rail, body[data-mode="home"].show-main .sidebar { display: none; }
+  body[data-mode="home"].show-main .main { display: flex; }
+  .fr-head .back { display: grid; flex: none; }
+  .audio-ctl input[type=range] { width: 70px; }
+}

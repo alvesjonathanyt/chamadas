@@ -14,7 +14,7 @@ const MAX_MESSAGES = 300;
 
 /* ================= Dados ================= */
 let db;
-const emptyDb = () => ({ users: {}, sessions: {}, friends: {}, requests: [], servers: {}, messages: {} });
+const emptyDb = () => ({ users: {}, sessions: {}, friends: {}, requests: [], servers: {}, messages: {}, dms: {}, reads: {} });
 
 const hex = (n) => crypto.randomBytes(n).toString('hex');
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -195,6 +195,7 @@ route('GET', '/api/me', async (req, res, body, me) => {
     incoming, outgoing,
     servers: serversOf(me.id).map((s) => serverView(s, me.id)),
     online: onlineAmong(contactsOf(me.id)),
+    dms: dmSummary(me.id),
   });
 });
 
@@ -374,6 +375,57 @@ route('POST', '/api/servers/:id/messages', async (req, res, body, me, p) => {
   store.save();
   const ev = { type: 'chat', serverId: s.id, msg: msgView(m) };
   for (const u of s.members) sendUser(u, ev);
+  json(res, 200, { ok: true });
+});
+
+/* ---- Mensagens diretas ---- */
+const dmKey = (a, b) => [a, b].sort().join(':');
+function dmPeer(me, id) {
+  const t = db.users[id];
+  if (!t || t.id === me.id) fail(404, 'Pessoa não encontrada');
+  return t;
+}
+function dmSummary(uid) {
+  const out = [];
+  const reads = db.reads[uid] || {};
+  for (const [key, msgs] of Object.entries(db.dms)) {
+    const [a, b] = key.split(':');
+    if (a !== uid && b !== uid) continue;
+    const other = a === uid ? b : a;
+    if (!db.users[other] || !msgs.length) continue;
+    const since = reads[other] || 0;
+    out.push({ userId: other, user: pub(db.users[other]), last: msgs[msgs.length - 1].ts, unread: msgs.filter((m) => m.ts > since && m.userId !== uid).length });
+  }
+  return out;
+}
+
+route('GET', '/api/dm/:id/messages', async (req, res, body, me, p) => {
+  const t = dmPeer(me, p.id);
+  json(res, 200, { messages: (db.dms[dmKey(me.id, t.id)] || []).slice(-100).map(msgView) });
+});
+
+route('POST', '/api/dm/:id/messages', async (req, res, body, me, p) => {
+  const t = dmPeer(me, p.id);
+  if (!areFriends(me.id, t.id)) fail(403, 'Vocês precisam ser amigos para conversar');
+  if (limited('chat:' + me.id, 15, 10000)) fail(429, 'Você está mandando mensagens rápido demais');
+  const text = String(body.text || '').trim().slice(0, 2000);
+  if (!text) fail(400, 'Mensagem vazia');
+  const key = dmKey(me.id, t.id);
+  const m = { id: hex(6), userId: me.id, text, ts: now() };
+  (db.dms[key] ||= []).push(m);
+  if (db.dms[key].length > MAX_MESSAGES) db.dms[key].splice(0, db.dms[key].length - MAX_MESSAGES);
+  (db.reads[me.id] ||= {})[t.id] = m.ts;
+  store.save();
+  const view = msgView(m);
+  sendUser(me.id, { type: 'dm', with: t.id, msg: view });
+  sendUser(t.id, { type: 'dm', with: me.id, msg: view });
+  json(res, 200, { ok: true });
+});
+
+route('POST', '/api/dm/:id/read', async (req, res, body, me, p) => {
+  const t = dmPeer(me, p.id);
+  (db.reads[me.id] ||= {})[t.id] = now();
+  store.save();
   json(res, 200, { ok: true });
 });
 
