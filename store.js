@@ -17,6 +17,7 @@ async function load() {
     const { Pool } = require('pg');
     pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
     await pool.query('CREATE TABLE IF NOT EXISTS app_state (id int PRIMARY KEY, data jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())');
+    await pool.query('CREATE TABLE IF NOT EXISTS app_files (id text PRIMARY KEY, mime text NOT NULL, data bytea NOT NULL, created_at timestamptz NOT NULL DEFAULT now())');
     const r = await pool.query('SELECT data FROM app_state WHERE id = 1');
     console.log('Banco: Postgres');
     return r.rows[0]?.data || null;
@@ -60,4 +61,48 @@ function save() {
   if (!timer) timer = setTimeout(flush, 300);
 }
 
-module.exports = { load, save, flush, attach: (fn) => { getData = fn; } };
+/* ---- Arquivos (fotos de perfil e banners) ---- */
+const DIR = process.env.UPLOAD_DIR || path.join(__dirname, 'uploads');
+const cache = new Map(); // id -> { mime, data }  (cache em memória, limitado)
+let cacheBytes = 0;
+const CACHE_MAX = 40 * 1024 * 1024;
+function remember(id, f) {
+  if (f.data.length > 8 * 1024 * 1024) return;
+  cache.set(id, f);
+  cacheBytes += f.data.length;
+  for (const [k, v] of cache) { if (cacheBytes <= CACHE_MAX) break; cache.delete(k); cacheBytes -= v.data.length; }
+}
+
+async function putFile(id, mime, data) {
+  if (pool) await pool.query('INSERT INTO app_files (id, mime, data) VALUES ($1, $2, $3)', [id, mime, data]);
+  else {
+    fs.mkdirSync(DIR, { recursive: true });
+    fs.writeFileSync(path.join(DIR, id), data);
+    fs.writeFileSync(path.join(DIR, id + '.mime'), mime);
+  }
+  remember(id, { mime, data });
+}
+
+async function getFile(id) {
+  if (cache.has(id)) return cache.get(id);
+  let f = null;
+  if (pool) {
+    const r = await pool.query('SELECT mime, data FROM app_files WHERE id = $1', [id]);
+    if (r.rows[0]) f = { mime: r.rows[0].mime, data: r.rows[0].data };
+  } else {
+    try { f = { mime: fs.readFileSync(path.join(DIR, id + '.mime'), 'utf8'), data: fs.readFileSync(path.join(DIR, id)) }; } catch {}
+  }
+  if (f) remember(id, f);
+  return f;
+}
+
+async function deleteFile(id) {
+  const f = cache.get(id);
+  if (f) { cache.delete(id); cacheBytes -= f.data.length; }
+  try {
+    if (pool) await pool.query('DELETE FROM app_files WHERE id = $1', [id]);
+    else { fs.rmSync(path.join(DIR, id), { force: true }); fs.rmSync(path.join(DIR, id + '.mime'), { force: true }); }
+  } catch (e) { console.error('Falha ao apagar arquivo:', e.message); }
+}
+
+module.exports = { load, save, flush, putFile, getFile, deleteFile, attach: (fn) => { getData = fn; } };

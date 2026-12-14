@@ -32,7 +32,11 @@ function checkPassword(pw, stored) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-const pub = (u) => u && { id: u.id, username: u.username, name: u.name, color: u.color };
+const pub = (u) => u && {
+  id: u.id, username: u.username, name: u.name, color: u.color,
+  avatar: u.avatar || null, banner: u.banner || null, bannerColor: u.bannerColor || null,
+  bio: u.bio || '', tags: u.tags || [],
+};
 const findByUsername = (name) => Object.values(db.users).find((u) => u.username === String(name || '').trim().toLowerCase().replace(/^@/, ''));
 const friendsOf = (uid) => db.friends[uid] || [];
 const areFriends = (a, b) => friendsOf(a).includes(b);
@@ -128,10 +132,10 @@ function json(res, code, obj) {
 class HttpError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 const fail = (code, msg) => { throw new HttpError(code, msg); };
 
-function readJson(req) {
+function readJson(req, max = 100000) {
   return new Promise((resolve, reject) => {
     let body = '';
-    req.on('data', (c) => { body += c; if (body.length > 100000) { reject(new HttpError(413, 'Requisição grande demais')); req.destroy(); } });
+    req.on('data', (c) => { body += c; if (body.length > max) { reject(new HttpError(413, 'Requisição grande demais')); req.destroy(); } });
     req.on('end', () => { try { resolve(body ? JSON.parse(body) : {}); } catch { reject(new HttpError(400, 'JSON inválido')); } });
     req.on('error', reject);
   });
@@ -202,6 +206,15 @@ route('GET', '/api/me', async (req, res, body, me) => {
 route('POST', '/api/profile', async (req, res, body, me) => {
   if (body.name !== undefined) me.name = String(body.name).trim().slice(0, 32) || me.username;
   if (/^#[0-9a-f]{6}$/i.test(body.color || '')) me.color = body.color;
+  if (body.bannerColor === null || /^#[0-9a-f]{6}$/i.test(body.bannerColor || '')) me.bannerColor = body.bannerColor || null;
+  if (body.bio !== undefined) me.bio = String(body.bio).replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 190);
+  if (Array.isArray(body.tags)) {
+    const seen = new Set();
+    me.tags = body.tags
+      .map((t) => String(t).replace(/\s+/g, ' ').trim().slice(0, 20))
+      .filter((t) => t && !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase()))
+      .slice(0, 5);
+  }
   store.save();
   refresh(contactsOf(me.id));
   json(res, 200, { user: pub(me) });
@@ -378,6 +391,61 @@ route('POST', '/api/servers/:id/messages', async (req, res, body, me, p) => {
   json(res, 200, { ok: true });
 });
 
+/* ---- Fotos de perfil e banners ---- */
+const IMAGE_LIMITS = { avatar: 3 * 1024 * 1024, banner: 5 * 1024 * 1024 };
+function sniffImage(b) {
+  if (b.length > 8 && b[0] === 0x89 && b.toString('latin1', 1, 4) === 'PNG') return 'image/png';
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length > 6 && b.toString('latin1', 0, 4) === 'GIF8') return 'image/gif';
+  if (b.length > 12 && b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+
+route('POST', '/api/profile/image', async (req, res, body, me) => {
+  const kind = body.kind;
+  if (!IMAGE_LIMITS[kind]) fail(400, 'Tipo de imagem inválido');
+  if (limited('img:' + me.id, 20, 10 * 60000)) fail(429, 'Muitas trocas de imagem. Espere uns minutos.');
+  const m = /^data:image\/[a-z+]+;base64,([A-Za-z0-9+/=]+)$/.exec(String(body.data || ''));
+  if (!m) fail(400, 'Imagem inválida');
+  const buf = Buffer.from(m[1], 'base64');
+  const mime = sniffImage(buf);
+  if (!mime) fail(400, 'Use uma imagem PNG, JPG, GIF ou WEBP');
+  if (buf.length > IMAGE_LIMITS[kind]) fail(413, `Imagem grande demais (máximo ${IMAGE_LIMITS[kind] / 1024 / 1024} MB)`);
+  const id = hex(12);
+  await store.putFile(id, mime, buf);
+  const old = me[kind];
+  me[kind] = id;
+  store.save();
+  if (old) store.deleteFile(old);
+  refresh(contactsOf(me.id));
+  json(res, 200, { user: pub(me) });
+}, { maxBody: 7.5 * 1024 * 1024 });
+
+route('POST', '/api/profile/image/remove', async (req, res, body, me) => {
+  const kind = body.kind;
+  if (!IMAGE_LIMITS[kind]) fail(400, 'Tipo de imagem inválido');
+  const old = me[kind];
+  me[kind] = null;
+  store.save();
+  if (old) store.deleteFile(old);
+  refresh(contactsOf(me.id));
+  json(res, 200, { user: pub(me) });
+});
+
+async function serveFile(req, res, id) {
+  if (!/^[a-f0-9]{24}$/.test(id)) return res.writeHead(404).end();
+  const f = await store.getFile(id);
+  if (!f) return res.writeHead(404).end();
+  res.writeHead(200, {
+    'Content-Type': f.mime,
+    'Content-Length': f.data.length,
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'",
+  });
+  res.end(f.data);
+}
+
 /* ---- Mensagens diretas ---- */
 const dmKey = (a, b) => [a, b].sort().join(':');
 function dmPeer(me, id) {
@@ -507,13 +575,14 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (url.pathname === '/events') return handleEvents(req, res);
+    if (url.pathname.startsWith('/files/')) return await serveFile(req, res, url.pathname.slice(7));
     if (url.pathname.startsWith('/api/')) {
       const m = matchRoute(req.method, url.pathname);
       if (!m) fail(404, 'Rota não encontrada');
       if (req.method === 'POST') checkOrigin(req);
       const me = authUser(req);
       if (!m.r.public && !me) fail(401, 'Faça login');
-      const body = req.method === 'POST' ? await readJson(req) : {};
+      const body = req.method === 'POST' ? await readJson(req, m.r.maxBody) : {};
       return await m.r.handler(req, res, body, me, m.params);
     }
     return serveStatic(req, res, url.pathname);

@@ -63,9 +63,12 @@ function initials(name) {
   const p = String(name || '?').trim().split(/\s+/);
   return ((p[0]?.[0] || '?') + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase();
 }
-const avatarHTML = (name, color, size = '') =>
-  `<span class="av ${size}" style="--av:${safeColor(color)}">${esc(initials(name))}</span>`;
-const statusAv = (u, size = '') => `<span class="status-av ${isOnline(u.id) ? 'on' : ''}">${avatarHTML(u.name, u.color, size)}</span>`;
+const fileUrl = (id) => (/^[a-f0-9]{24}$/.test(id || '') ? `/files/${id}` : '');
+const avatarHTML = (name, color, size = '', img = '') => fileUrl(img)
+  ? `<span class="av ${size} img" style="--av:${safeColor(color)}"><img src="${fileUrl(img)}" alt="" loading="lazy" draggable="false"></span>`
+  : `<span class="av ${size}" style="--av:${safeColor(color)}">${esc(initials(name))}</span>`;
+const userAv = (u, size = '') => avatarHTML(u.name, u.color, size, u.avatar);
+const statusAv = (u, size = '') => `<span class="status-av ${isOnline(u.id) ? 'on' : ''}">${userAv(u, size)}</span>`;
 
 async function api(path, body) {
   const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
@@ -229,6 +232,7 @@ async function refreshMe() {
     if (voice && !server(voice.sid)) leaveVoice(true);
     if (mode === 'server' && !server(curId)) showHome();
     else rerender();
+    for (const c of conns.values()) if (c.rtc) renderRtc(c);
   })();
   return refreshing;
 }
@@ -307,7 +311,8 @@ function renderPresence() {
 }
 
 /* ================= Modais ================= */
-function openModal(html, onMount) {
+function openModal(html, onMount, cls = '') {
+  $('#modalCard').className = 'modal-card ' + cls;
   $('#modalCard').innerHTML = html;
   $('#modal').hidden = false;
   onMount?.($('#modalCard'));
@@ -319,39 +324,198 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#mod
 
 const swatchesHTML = (sel) => COLORS.map((c) => `<button type="button" class="sw ${c === sel ? 'sel' : ''}" data-c="${c}" style="--c:${c}"></button>`).join('');
 
+/* ================= Perfil ================= */
+const MB = 1024 * 1024;
+const IMG_MAX = { avatar: 3 * MB, banner: 5 * MB };
+const BANNER_COLORS = ['#7c5cff', '#4f8cff', '#14b8a6', '#22c55e', '#f59e0b', '#ef4444', '#ec4899', '#1f2430'];
+
+function profileCardHTML(u, opts = {}) {
+  const bannerUrl = fileUrl(u.banner);
+  const bg = u.bannerColor ? safeColor(u.bannerColor) : `linear-gradient(135deg, ${safeColor(u.color)}, color-mix(in srgb, ${safeColor(u.color)} 35%, #0b0d12))`;
+  const tags = (u.tags || []).map((t) => `<span class="tag">${esc(t)}</span>`).join('');
+  return `
+    <div class="pf-banner" style="background:${bg}">${bannerUrl ? `<img src="${bannerUrl}" alt="">` : ''}</div>
+    <div class="pf-head">
+      <span class="pf-av ${opts.online ? 'on' : ''}">${userAv(u, 'xxl')}</span>
+    </div>
+    <div class="pf-info">
+      <h2>${esc(u.name)}</h2>
+      <div class="pf-user">@${esc(u.username)}</div>
+      ${tags ? `<div class="tags">${tags}</div>` : ''}
+      ${u.bio ? `<div class="pf-sec"><div class="pf-sec-t">Sobre mim</div><div class="pf-bio">${esc(u.bio)}</div></div>` : ''}
+    </div>`;
+}
+
+function profileModal(uid) {
+  const u = users.get(uid);
+  if (!u) return;
+  if (uid === me.id) return settingsModal();
+  const friend = isFriend(uid);
+  const incoming = data.incoming.some((f) => f.id === uid);
+  const outgoing = data.outgoing.some((f) => f.id === uid);
+  const action = friend ? `<button class="btn primary" id="pmDm">${svg('chat')}Mandar mensagem</button>`
+    : incoming ? `<button class="btn primary" id="pmAccept">${svg('check')}Aceitar pedido de amizade</button>`
+    : outgoing ? `<button class="btn ghost" disabled>Pedido de amizade enviado</button>`
+    : `<button class="btn primary" id="pmAdd">${svg('userPlus')}Adicionar amigo</button>`;
+  openModal(`${profileCardHTML(u, { online: isOnline(uid) })}<div class="pf-actions">${action}<button class="btn ghost" id="pmClose">Fechar</button></div>`, (card) => {
+    $('#pmClose', card).onclick = closeModal;
+    $('#pmDm', card)?.addEventListener('click', () => { closeModal(); openDM(uid); });
+    $('#pmAccept', card)?.addEventListener('click', async () => {
+      try { await api('/api/friends/respond', { userId: uid, accept: true }); toast('Pedido aceito!'); closeModal(); refreshMe(); } catch (e) { toast(e.message); }
+    });
+    $('#pmAdd', card)?.addEventListener('click', async (e) => {
+      e.target.disabled = true;
+      try {
+        const r = await api('/api/friends/add', { username: u.username });
+        toast(r.status === 'accepted' ? `Agora você e ${u.name} são amigos!` : 'Pedido de amizade enviado!');
+        closeModal(); refreshMe();
+      } catch (err) { toast(err.message); e.target.disabled = false; }
+    });
+  }, 'profile');
+}
+
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-profile]');
+  if (!el || e.target.closest('button:not([data-profile]), a, input, .kick')) return;
+  if (el.closest('#modal')) return;
+  profileModal(el.dataset.profile);
+});
+
+const readDataUrl = (blob) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error('Não foi possível ler a imagem')); r.readAsDataURL(blob); });
+async function prepareImage(file, kind) {
+  if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) throw new Error('Use uma imagem PNG, JPG, GIF ou WEBP');
+  if (file.type === 'image/gif') {
+    // GIF vai do jeito que está, para continuar animado
+    if (file.size > IMG_MAX[kind]) throw new Error(`GIF grande demais (máximo ${IMG_MAX[kind] / MB} MB)`);
+    return readDataUrl(file);
+  }
+  const bmp = await createImageBitmap(file).catch(() => { throw new Error('Não foi possível abrir essa imagem'); });
+  const [W, H] = kind === 'avatar' ? [320, 320] : [1100, 440];
+  const scale = Math.max(W / bmp.width, H / bmp.height);
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const w = bmp.width * scale, h = bmp.height * scale;
+  g.drawImage(bmp, (W - w) / 2, (H - h) / 2, w, h);
+  let url = c.toDataURL('image/webp', 0.9);
+  if (!url.startsWith('data:image/webp')) url = c.toDataURL('image/jpeg', 0.9);
+  return url;
+}
+
 function settingsModal() {
-  let color = me.color;
+  const draft = { name: me.name, color: me.color, bannerColor: me.bannerColor || null, bio: me.bio || '', tags: [...(me.tags || [])] };
+  const preview = () => ({ ...me, ...draft, name: draft.name.trim() || me.username });
   openModal(`
-    <div class="center">
-      <span class="av xl" id="pfAv"></span>
-      <h2>${esc(me.name)}</h2>
-      <p class="muted">@${esc(me.username)} · é por esse nome que seus amigos te adicionam</p>
-    </div>
-    <label>Nome de exibição<input id="pfName" maxlength="32" value="${esc(me.name)}"></label>
-    <div class="field-label">Cor do avatar</div>
-    <div class="swatches">${swatchesHTML(color)}</div>
-    <div class="modal-actions" style="margin-top:4px"><button class="btn primary" id="pfSave">Salvar perfil</button></div>
-    <div class="divider">Trocar senha</div>
-    <div class="pw-row">
-      <input id="pwCur" type="password" placeholder="Senha atual" autocomplete="current-password">
-      <input id="pwNew" type="password" placeholder="Nova senha (mín. 6)" autocomplete="new-password">
-      <button class="btn ghost" id="pwSave">Trocar senha</button>
-    </div>
-    <div class="divider">Conta</div>
-    <button class="btn ghost danger-text" id="pfLogout" style="width:100%">${svg('logout')}Sair da conta</button>`, (card) => {
-    const nameEl = $('#pfName', card);
+    <div class="pf-preview" id="pfPreview"></div>
+    <div class="pf-edit">
+      <div class="pf-media">
+        <div>
+          <div class="field-label">Foto de perfil <small>(GIF animado funciona!)</small></div>
+          <div class="row-btns">
+            <button class="btn ghost sm" id="pfAvPick">${svg('share')}Enviar foto</button>
+            <button class="btn ghost sm danger-text" id="pfAvDel" ${me.avatar ? '' : 'hidden'}>Remover</button>
+          </div>
+        </div>
+        <div>
+          <div class="field-label">Banner de fundo</div>
+          <div class="row-btns">
+            <button class="btn ghost sm" id="pfBnPick">${svg('share')}Enviar imagem</button>
+            <button class="btn ghost sm danger-text" id="pfBnDel" ${me.banner ? '' : 'hidden'}>Remover</button>
+          </div>
+        </div>
+      </div>
+      <input type="file" id="pfFile" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+      <p class="small-note" style="margin:-4px 0 16px">PNG, JPG, WEBP ou GIF. Foto até 3 MB, banner até 5 MB.</p>
+
+      <label>Nome de exibição<input id="pfName" maxlength="32" value="${esc(me.name)}"></label>
+      <div class="field-label">Cor do avatar</div>
+      <div class="swatches" id="pfColors">${swatchesHTML(draft.color)}</div>
+      <div class="field-label">Cor do banner <small>(aparece quando não há imagem)</small></div>
+      <div class="swatches" id="pfBnColors">
+        <button type="button" class="sw auto ${draft.bannerColor ? '' : 'sel'}" data-c="" title="Automática" style="--c:linear-gradient(135deg,${safeColor(me.color)},#0b0d12)"></button>
+        ${BANNER_COLORS.map((c) => `<button type="button" class="sw ${c === draft.bannerColor ? 'sel' : ''}" data-c="${c}" style="--c:${c}"></button>`).join('')}
+      </div>
+      <label><span class="lbl-row">Bio <span class="count" id="pfBioCount"></span></span><textarea id="pfBio" maxlength="190" rows="3" placeholder="Fale um pouco sobre você…">${esc(draft.bio)}</textarea></label>
+      <div class="field-label">Tags <small>(até 5 — ex.: 🎮 gamer, 🎧 música)</small></div>
+      <div class="tag-edit" id="pfTags"></div>
+      <form class="tag-add" id="pfTagForm"><input id="pfTagInput" maxlength="20" placeholder="Nova tag e Enter"><button class="btn ghost sm">Adicionar</button></form>
+      <div class="modal-actions" style="margin-top:18px"><button class="btn ghost" id="pfCancel">Fechar</button><button class="btn primary" id="pfSave">Salvar perfil</button></div>
+
+      <div class="divider">Trocar senha</div>
+      <div class="pw-row">
+        <input id="pwCur" type="password" placeholder="Senha atual" autocomplete="current-password">
+        <input id="pwNew" type="password" placeholder="Nova senha (mín. 6)" autocomplete="new-password">
+        <button class="btn ghost" id="pwSave">Trocar senha</button>
+      </div>
+      <div class="divider">Conta</div>
+      <button class="btn ghost danger-text" id="pfLogout" style="width:100%">${svg('logout')}Sair da conta</button>
+    </div>`, (card) => {
     const upd = () => {
-      const av = $('#pfAv', card);
-      av.textContent = initials(nameEl.value || me.username);
-      av.style.setProperty('--av', color);
-      $$('.sw', card).forEach((b) => b.classList.toggle('sel', b.dataset.c === color));
+      $('#pfPreview', card).innerHTML = profileCardHTML(preview(), { online: true });
+      $$('#pfColors .sw', card).forEach((b) => b.classList.toggle('sel', b.dataset.c === draft.color));
+      $$('#pfBnColors .sw', card).forEach((b) => b.classList.toggle('sel', b.dataset.c === (draft.bannerColor || '')));
+      $('#pfTags', card).innerHTML = draft.tags.length
+        ? draft.tags.map((t, i) => `<span class="tag">${esc(t)}<button type="button" data-rmtag="${i}" title="Tirar">${svg('x')}</button></span>`).join('')
+        : '<span class="small-note" style="margin:0">Nenhuma tag ainda.</span>';
+      $$('[data-rmtag]', card).forEach((b) => (b.onclick = () => { draft.tags.splice(+b.dataset.rmtag, 1); upd(); }));
+      $('#pfBioCount', card).textContent = `${draft.bio.length}/190`;
+      $('#pfTagForm', card).hidden = draft.tags.length >= 5;
+      $('#pfAvDel', card).hidden = !me.avatar;
+      $('#pfBnDel', card).hidden = !me.banner;
     };
-    $$('.sw', card).forEach((b) => (b.onclick = () => { color = b.dataset.c; upd(); }));
-    nameEl.oninput = upd;
+    $$('#pfColors .sw', card).forEach((b) => (b.onclick = () => { draft.color = b.dataset.c; upd(); }));
+    $$('#pfBnColors .sw', card).forEach((b) => (b.onclick = () => { draft.bannerColor = b.dataset.c || null; upd(); }));
+    $('#pfName', card).oninput = (e) => { draft.name = e.target.value; upd(); };
+    $('#pfBio', card).oninput = (e) => { draft.bio = e.target.value; upd(); };
+    $('#pfTagForm', card).onsubmit = (e) => {
+      e.preventDefault();
+      const inp = $('#pfTagInput', card);
+      const t = inp.value.replace(/\s+/g, ' ').trim();
+      if (!t) return;
+      if (draft.tags.some((x) => x.toLowerCase() === t.toLowerCase())) return toast('Essa tag já está aí');
+      if (draft.tags.length >= 5) return toast('No máximo 5 tags');
+      draft.tags.push(t);
+      inp.value = '';
+      upd();
+      inp.focus();
+    };
+    const applyUser = (u) => { me = u; users.set(u.id, u); renderMe(); if (selfTile) setTileName(selfTile, `${u.name} (você)`, u.color, u.avatar); upd(); };
+    let pickKind = 'avatar';
+    const fileEl = $('#pfFile', card);
+    $('#pfAvPick', card).onclick = () => { pickKind = 'avatar'; fileEl.click(); };
+    $('#pfBnPick', card).onclick = () => { pickKind = 'banner'; fileEl.click(); };
+    fileEl.onchange = async () => {
+      const file = fileEl.files[0];
+      fileEl.value = '';
+      if (!file) return;
+      const btn = $(pickKind === 'avatar' ? '#pfAvPick' : '#pfBnPick', card);
+      const label = btn.innerHTML;
+      btn.disabled = true;
+      btn.textContent = 'Enviando…';
+      try {
+        const dataUrl = await prepareImage(file, pickKind);
+        const r = await api('/api/profile/image', { kind: pickKind, data: dataUrl });
+        applyUser(r.user);
+        toast(pickKind === 'avatar' ? 'Foto atualizada!' : 'Banner atualizado!');
+      } catch (e) { toast(e.message); }
+      btn.disabled = false;
+      btn.innerHTML = label;
+    };
+    const del = (kind) => async () => {
+      try { const r = await api('/api/profile/image/remove', { kind }); applyUser(r.user); } catch (e) { toast(e.message); }
+    };
+    $('#pfAvDel', card).onclick = del('avatar');
+    $('#pfBnDel', card).onclick = del('banner');
     upd();
+    $('#pfCancel', card).onclick = closeModal;
     $('#pfSave', card).onclick = async () => {
-      try { await api('/api/profile', { name: nameEl.value, color }); toast('Perfil salvo!'); closeModal(); refreshMe(); }
-      catch (e) { toast(e.message); }
+      try {
+        const r = await api('/api/profile', { name: draft.name, color: draft.color, bannerColor: draft.bannerColor, bio: draft.bio, tags: draft.tags });
+        applyUser(r.user);
+        toast('Perfil salvo!');
+        closeModal();
+        refreshMe();
+      } catch (e) { toast(e.message); }
     };
     $('#pwSave', card).onclick = async () => {
       try {
@@ -361,7 +525,7 @@ function settingsModal() {
       } catch (e) { toast(e.message); }
     };
     $('#pfLogout', card).onclick = logout;
-  });
+  }, 'profile editing');
 }
 
 function createServerModal() {
@@ -560,8 +724,8 @@ function renderRail() {
 
 function renderMe() {
   if (!me) return;
-  $('#railMe').innerHTML = avatarHTML(me.name, me.color);
-  $('#upMe').innerHTML = `${avatarHTML(me.name, me.color, 'md')}<div><b>${esc(me.name)}</b><small>@${esc(me.username)}</small></div>`;
+  $('#railMe').innerHTML = userAv(me);
+  $('#upMe').innerHTML = `${userAv(me, 'md')}<div><b>${esc(me.name)}</b><small>@${esc(me.username)}</small></div>`;
 }
 
 function enterHome() {
@@ -613,7 +777,7 @@ function renderHomeSide() {
 function renderDMHeader() {
   const u = users.get(dmWith);
   if (!u) return;
-  $('#mainTitle').innerHTML = `${statusAv(u)}<span>${esc(u.name)}</span><small>@${esc(u.username)}</small>`;
+  $('#mainTitle').innerHTML = `<span class="clickable title-user" data-profile="${u.id}">${statusAv(u)}<span>${esc(u.name)}</span><small>@${esc(u.username)}</small></span>`;
 }
 
 function openDM(uid) {
@@ -643,7 +807,7 @@ function renderDM() {
   $('#chatForm').classList.toggle('disabled', !friend);
   $('#messages').innerHTML = `
     <div class="chat-empty">
-      ${avatarHTML(u.name, u.color, 'xl')}
+      <span data-profile="${u.id}" class="clickable">${userAv(u, 'xl')}</span>
       <h2 style="margin-top:14px">${esc(u.name)}</h2>
       <p>Este é o começo da sua conversa pessoal com <b>@${esc(u.username)}</b>. Só vocês dois veem estas mensagens.</p>
     </div>`;
@@ -708,7 +872,7 @@ function renderFriends() {
   const tab = (id, label) => `<button class="fr-tab ${friendsTab === id ? 'active' : ''}" data-tab="${id}">${label}</button>`;
   const pending = data.incoming.length;
   const row = (f, acts, sub) => `
-    <div class="fr-row">${statusAv(f, 'lg')}<div class="who"><b>${esc(f.name)}</b><small>${sub ?? `@${esc(f.username)} · ${isOnline(f.id) ? 'Online' : 'Offline'}`}</small></div><div class="acts">${acts}</div></div>`;
+    <div class="fr-row"><span class="clickable" data-profile="${f.id}">${statusAv(f, 'lg')}</span><div class="who clickable" data-profile="${f.id}"><b>${esc(f.name)}</b><small>${sub ?? `@${esc(f.username)} · ${isOnline(f.id) ? 'Online' : 'Offline'}`}</small></div><div class="acts">${acts}</div></div>`;
   let body = '';
   if (friendsTab === 'add') {
     body = `
@@ -720,7 +884,7 @@ function renderFriends() {
           <button class="btn primary sm">Enviar pedido</button>
         </form>
         ${friendsMsg ? `<div class="fr-msg ${friendsMsg.ok ? 'ok' : 'err'}">${esc(friendsMsg.text)}</div>` : ''}
-        <div class="me-card">${avatarHTML(me.name, me.color, 'lg')}<div><small>Seu nome de usuário</small><b>@${esc(me.username)}</b></div><div class="spacer"></div><button class="btn ghost sm" id="frCopyMe">${svg('copy')}Copiar</button></div>
+        <div class="me-card">${userAv(me, 'lg')}<div><small>Seu nome de usuário</small><b>@${esc(me.username)}</b></div><div class="spacer"></div><button class="btn ghost sm" id="frCopyMe">${svg('copy')}Copiar</button></div>
         <p class="small-note">Mande seu nome de usuário para seus amigos te adicionarem.</p>
       </div>`;
   } else if (friendsTab === 'pending') {
@@ -852,7 +1016,7 @@ function renderSidebar() {
 }
 
 function memberHTML(key, user, st) {
-  return `<div class="member" data-member="${esc(key)}">${avatarHTML(user.name, user.color)}<span class="mname">${esc(user.name)}${user.id === me.id ? ' <small>(você)</small>' : ''}</span>${st.screenId ? '<span class="live">AO VIVO</span>' : ''}${st.cam ? svg('cam', 'ico-on') : ''}${st.mic === false ? svg('micOff', 'ico-off') : ''}${user.id !== me.id && prefOf(user.id).m ? svg('volumeOff', 'ico-muted') : ''}</div>`;
+  return `<div class="member" data-member="${esc(key)}" data-profile="${user.id}">${userAv(user)}<span class="mname">${esc(user.name)}${user.id === me.id ? ' <small>(você)</small>' : ''}</span>${st.screenId ? '<span class="live">AO VIVO</span>' : ''}${st.cam ? svg('cam', 'ico-on') : ''}${st.mic === false ? svg('micOff', 'ico-off') : ''}${user.id !== me.id && prefOf(user.id).m ? svg('volumeOff', 'ico-muted') : ''}</div>`;
 }
 
 function renderMembers() {
@@ -871,8 +1035,7 @@ function renderMembers() {
   const sorted = [...s.members].sort((a, b) => (isOnline(b.id) - isOnline(a.id)) || a.name.localeCompare(b.name));
   $('#memberCount').textContent = s.members.length;
   $('#memberList').innerHTML = sorted.map((u) => `
-    <div class="member ${isOnline(u.id) ? '' : 'offline'}" title="@${esc(u.username)}${u.id !== me.id && data.friends.some((f) => f.id === u.id) ? ' · clique para mandar mensagem' : ''}"${u.id !== me.id && data.friends.some((f) => f.id === u.id) ? ` data-uid="${u.id}" style="cursor:pointer"` : ''}>${statusAv(u)}<span class="mname">${esc(u.name)}${u.id === me.id ? ' <small>(você)</small>' : ''}</span>${u.id === s.owner ? '<span class="crown" title="Dono do servidor">👑</span>' : ''}${owner && u.id !== me.id ? `<button class="kick" data-kick="${u.id}" title="Remover do servidor">${svg('userX')}</button>` : ''}</div>`).join('');
-  $$('#memberList .member[data-uid]').forEach((el) => (el.onclick = (e) => { if (!e.target.closest('.kick')) openDM(el.dataset.uid); }));
+    <div class="member ${isOnline(u.id) ? '' : 'offline'}" title="@${esc(u.username)} · ver perfil" data-profile="${u.id}">${statusAv(u)}<span class="mname">${esc(u.name)}${u.id === me.id ? ' <small>(você)</small>' : ''}</span>${u.id === s.owner ? '<span class="crown" title="Dono do servidor">👑</span>' : ''}${owner && u.id !== me.id ? `<button class="kick" data-kick="${u.id}" title="Remover do servidor">${svg('userX')}</button>` : ''}</div>`).join('');
   $$('[data-kick]').forEach((b) => (b.onclick = async () => {
     if (!confirm(`Remover ${userName(b.dataset.kick)} do servidor?`)) return;
     try { await api(`/api/servers/${s.id}/kick`, { userId: b.dataset.kick }); refreshMe(); } catch (e) { toast(e.message); }
@@ -941,7 +1104,7 @@ function appendChat(m) {
     el.className = 'msg';
     el.dataset.from = m.userId;
     el.dataset.ts = m.ts;
-    el.innerHTML = `${avatarHTML(u.name, u.color, 'lg')}<div class="msg-main"><div class="msg-head"><b style="color:${safeColor(u.color)}">${esc(u.name)}</b><time>${fmtTime(m.ts)}</time></div>${line}</div>`;
+    el.innerHTML = `<span class="clickable" data-profile="${esc(m.userId)}">${userAv(u, 'lg')}</span><div class="msg-main"><div class="msg-head"><b class="clickable" data-profile="${esc(m.userId)}" style="color:${safeColor(u.color)}">${esc(u.name)}</b><time>${fmtTime(m.ts)}</time></div>${line}</div>`;
     list.append(el);
   }
 }
@@ -987,7 +1150,7 @@ $('#chatForm').addEventListener('submit', async (e) => {
 });
 
 /* ================= Tiles da chamada ================= */
-function makeTile({ name, color, self = false, screen = false, pid = '', uid = '' }) {
+function makeTile({ name, color, self = false, screen = false, pid = '', uid = '', img = '' }) {
   const el = document.createElement('div');
   el.className = 'tile' + (self ? ' self' : '') + (screen ? ' screen' : ' cam');
   el.dataset.pid = pid;
@@ -998,7 +1161,7 @@ function makeTile({ name, color, self = false, screen = false, pid = '', uid = '
   el.video = $('video', el);
   el.video.muted = self;
   el.ondblclick = () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.());
-  setTileName(el, name, color);
+  setTileName(el, name, color, img);
   if (uid && !self) {
     const ctl = document.createElement('div');
     ctl.className = 'audio-ctl';
@@ -1032,10 +1195,13 @@ function applyAudio(tile) {
   const r = $('.audio-ctl input', tile);
   if (r && document.activeElement !== r) r.value = muted ? 0 : Math.round((p.v ?? 1) * 100);
 }
-function setTileName(tile, name, color) {
+function setTileName(tile, name, color, img = '') {
   $('.name', tile).textContent = name;
   const av = $('.avatar .av', tile);
-  av.textContent = initials(name.replace(/\s*\(você\)$/, ''));
+  const url = fileUrl(img);
+  av.classList.toggle('img', !!url);
+  if (url) { if (av.dataset.img !== img) { av.innerHTML = `<img src="${url}" alt="" draggable="false">`; av.dataset.img = img; } }
+  else { av.textContent = initials(name.replace(/\s*\(você\)$/, '')); av.dataset.img = ''; }
   av.style.setProperty('--av', safeColor(color));
   $('.avatar', tile).style.setProperty('--avc', safeColor(color));
 }
@@ -1316,7 +1482,7 @@ function renderRtc(c) {
   if (!r) return;
   const st = c.state;
   const u = users.get(c.userId) || { name: 'Alguém' };
-  setTileName(r.tile, u.name, u.color);
+  setTileName(r.tile, u.name, u.color, u.avatar);
   const cam = (st.camId && r.streams.get(st.camId)) || [...r.streams.values()].find((s) => s.id !== st.screenId);
   setTileStream(r.tile, cam);
   applyAudio(r.tile);
@@ -1364,7 +1530,7 @@ async function joinVoice(sid, ch) {
     }
   }
   voice = { sid, ch };
-  selfTile = makeTile({ name: `${me.name} (você)`, color: me.color, self: true, pid: myConnId || 'me' });
+  selfTile = makeTile({ name: `${me.name} (você)`, color: me.color, self: true, pid: myConnId || 'me', img: me.avatar });
   refreshSelf();
   broadcastState();
   for (const c of conns.values()) reconcile(c, true);

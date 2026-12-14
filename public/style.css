@@ -539,3 +539,54 @@ body[data-mode="home"] .home-side { display: flex; }
   .fr-head .back { display: grid; flex: none; }
   .audio-ctl input[type=range] { width: 70px; }
 }
+
+/* ---------- v4: perfil (foto, banner, bio, tags) ---------- */
+.av { position: relative; }
+.av.img { background: var(--bg3); overflow: hidden; }
+.av.img img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: block; }
+.av.xxl { width: 96px; height: 96px; font-size: 34px; }
+.tile .avatar .av.img img { width: 100%; height: 100%; }
+.clickable { cursor: pointer; }
+.msg .clickable:hover .av { box-shadow: 0 0 0 2px var(--bg2), 0 0 0 4px var(--line2); }
+.msg-head b.clickable:hover { text-decoration: underline; }
+.title-user { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.member[data-profile] { cursor: pointer; }
+.member[data-profile]:hover { background: rgba(255,255,255,.04); }
+
+.modal-card.profile { padding: 0; width: min(420px, 100%); overflow-x: hidden; }
+.modal-card.profile.editing { width: min(480px, 100%); }
+.pf-banner { height: 130px; position: relative; overflow: hidden; }
+.pf-banner img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.pf-head { padding: 0 22px; margin-top: -52px; position: relative; }
+.pf-av { display: inline-block; position: relative; border-radius: 50%; padding: 6px; background: var(--bg2); }
+.pf-av.on::after { content: ""; position: absolute; right: 10px; bottom: 10px; width: 18px; height: 18px; border-radius: 50%; background: var(--speak); border: 4px solid var(--bg2); }
+.pf-info { padding: 6px 22px 8px; }
+.pf-info h2 { margin: 0; font-size: 22px; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.pf-user { color: var(--muted); font-size: 14px; margin-top: 2px; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.tag { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: rgba(124,92,255,.14); border: 1px solid rgba(124,92,255,.32); color: #d9d0ff; max-width: 100%; overflow-wrap: anywhere; }
+.tag button { display: grid; place-items: center; color: var(--muted); margin-right: -4px; }
+.tag button:hover { color: var(--danger); }
+.tag button svg { width: 13px; height: 13px; }
+.pf-sec { margin-top: 14px; padding: 12px 14px; background: var(--bg1); border: 1px solid var(--line); border-radius: 14px; }
+.pf-sec-t { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); margin-bottom: 6px; }
+.pf-bio { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.5; }
+.pf-actions { display: flex; gap: 10px; padding: 12px 22px 22px; }
+.pf-actions .btn:first-child { flex: 1; }
+.pf-preview { border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.pf-edit { padding: 18px 22px 24px; }
+.pf-media { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+.row-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.field-label small, .modal-card label small { color: var(--faint); font-weight: 500; }
+.lbl-row { display: flex; justify-content: space-between; }
+.lbl-row .count { color: var(--faint); font-weight: 500; }
+textarea {
+  font: inherit; color: var(--text); background: var(--bg0); resize: vertical; min-height: 70px;
+  border: 1px solid var(--line2); border-radius: 12px; padding: 10px 14px; outline: none; width: 100%;
+}
+textarea:focus { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(124, 92, 255, .18); }
+.tag-edit { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.tag-add { display: flex; gap: 8px; }
+.tag-add input { padding: 9px 12px; }
+.sw.auto { background: var(--c); }
+@media (max-width: 760px) { .pf-media { grid-template-columns: 1fr; } }
